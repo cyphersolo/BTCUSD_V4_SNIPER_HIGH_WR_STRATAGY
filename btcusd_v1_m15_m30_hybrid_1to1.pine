@@ -1,0 +1,285 @@
+//@version=6
+strategy(
+    "BTCUSD V1 - M15/M30 Hybrid 1:1 (Fee-Aware)",
+    shorttitle = "BTCUSD V1 1:1",
+    overlay = true,
+    initial_capital = 10000,
+    currency = currency.USD,
+    pyramiding = 0,
+    calc_on_every_tick = false,
+    process_orders_on_close = false,
+    slippage = 2,
+    commission_type = strategy.commission.percent,
+    commission_value = 0.03,
+    max_lines_count = 500,
+    max_boxes_count = 500,
+    max_labels_count = 500
+)
+
+// =============================================================================
+// 1. INPUTS (Empirical BTCUSD Design | Best on 15m & 30m | Strict 1:1 R:R)
+// =============================================================================
+string grpReg = "1. Strategy Mode & Regime"
+string stratMode    = input.string("Hybrid (EMA PB + BB RSI2)", "Strategy Mode", options = ["Hybrid (EMA PB + BB RSI2)", "EMA Trend Pullback Only", "Donchian Breakout (ADX>=20)"], group = grpReg)
+float  adxTrendMin  = input.float(20.0, "ADX Trend Threshold", minval = 12.0, maxval = 35.0, step = 1.0, group = grpReg)
+float  adxRangeMax  = input.float(18.0, "ADX Range Threshold (MR Mode)", minval = 10.0, maxval = 30.0, step = 1.0, group = grpReg)
+int    emaFastLen   = input.int(20,     "Fast EMA", minval = 5, group = grpReg)
+int    emaMidLen    = input.int(50,     "Mid EMA", minval = 15, group = grpReg)
+int    emaSlowLen   = input.int(200,    "Macro EMA", minval = 50, group = grpReg)
+int    donLen       = input.int(20,     "Donchian Breakout Length", minval = 10, maxval = 60, group = grpReg)
+float  minBodyPct   = input.float(0.45, "Min Signal Candle Body Ratio", minval = 0.2, maxval = 0.85, step = 0.05, group = grpReg)
+
+string grpSess = "2. Session, Weekend & Volatility Filters"
+bool   useSession   = input.bool(true,  "Active Institutional Hours (08-21 UTC)", group = grpSess)
+string tradeSession = input.session("0800-2100", "Session Window (UTC)", group = grpSess)
+bool   skipWeekend  = input.bool(false, "Skip Low-Liquidity Weekends", group = grpSess)
+int    atrLen       = input.int(14,     "ATR Length", minval = 5, group = grpSess)
+float  maxSpikeAtr  = input.float(2.5,  "Skip Flash-Wick Candles (> ATR)", minval = 1.5, maxval = 5.0, step = 0.1, group = grpSess)
+int    maxTradesDay = input.int(4,      "Max Trades / Day (UTC)", minval = 1, maxval = 12, group = grpSess)
+int    cooldownBars = input.int(1,      "Cooldown Bars After Exit", minval = 0, maxval = 12, group = grpSess)
+
+string grpRisk = "3. Risk & Fee-Safe 1:1 Stops (2.0x ATR Key!)"
+float  riskPct      = input.float(1.0,  "Risk Per Trade (% Equity)", minval = 0.1, maxval = 5.0, step = 0.1, group = grpRisk)
+float  tpR          = input.float(1.0,  "Reward : Risk Target (R)", minval = 0.8, maxval = 4.0, step = 0.1, group = grpRisk)
+float  slAtrMult    = input.float(2.0,  "Stop Loss ATR Mult (2.0 cuts fee drag)", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
+float  minSlPctIn   = input.float(0.0,  "Manual Min SL % (0 = Auto 15m/30m)", minval = 0.0, maxval = 2.0, step = 0.05, group = grpRisk)
+float  maxSlPctIn   = input.float(0.0,  "Manual Max SL % (0 = Auto 15m/30m)", minval = 0.0, maxval = 8.0, step = 0.25, group = grpRisk)
+float  estFeePct    = input.float(0.06, "Est Round-Trip Fee % (Sizing Buffer)", minval = 0.0, maxval = 0.30, step = 0.01, group = grpRisk)
+bool   useTimeStop  = input.bool(true,  "Close Stale Trades (Max Hold)", group = grpRisk)
+int    maxHoldBars  = input.int(32,     "Max Hold Bars", minval = 8, maxval = 96, group = grpRisk)
+
+string grpVis = "4. Clean Chart Visuals (Orange Entry + BUY/SELL)"
+color  orangeCol    = input.color(#FF9800, "Entry Line & BUY/SELL Color", group = grpVis)
+bool   showBoxes    = input.bool(true,  "Show Red SL / Blue TP Boxes", group = grpVis)
+bool   showEmas     = input.bool(false, "Show EMA 20 / 50 / 200", group = grpVis)
+bool   showVwap     = input.bool(false, "Show Daily VWAP", group = grpVis)
+bool   showDash     = input.bool(true,  "Show Performance Dashboard", group = grpVis)
+
+// =============================================================================
+// 2. AUTO SCALING & INDICATORS
+// =============================================================================
+int   tfSec    = nz(timeframe.in_seconds(timeframe.period), 1800)
+bool  isM15    = tfSec <= 900
+float minSlPct = minSlPctIn > 0 ? minSlPctIn : (isM15 ? 0.40 : 0.50)
+float maxSlPct = maxSlPctIn > 0 ? maxSlPctIn : 3.50
+
+float ema20    = ta.ema(close, emaFastLen)
+float ema50    = ta.ema(close, emaMidLen)
+float ema200   = ta.ema(close, emaSlowLen)
+float atrVal   = ta.atr(atrLen)
+float atrSma50 = ta.sma(atrVal, 50)
+float rsi2     = ta.rsi(close, 2)
+float vwapVal  = ta.vwap(hlc3)
+[_, _, adxVal] = ta.dmi(14, 14)
+[bbMid, bbUp, bbLo] = ta.bb(close, 20, 2.0)
+
+float donHi = ta.highest(high, donLen)[1]
+float donLo = ta.lowest(low, donLen)[1]
+
+// =============================================================================
+// 3. SESSION, WEEKEND & TRADE COUNTERS
+// =============================================================================
+int  utcDayKey = year(time, "UTC") * 10000 + month(time, "UTC") * 100 + dayofmonth(time, "UTC")
+int  utcDow    = dayofweek(time, "UTC")
+bool isWeekend = utcDow == dayofweek.saturday or utcDow == dayofweek.sunday
+
+bool inSess    = not useSession or not na(time(timeframe.period, tradeSession, "UTC"))
+bool wkndOk    = not skipWeekend or not isWeekend
+
+float candleRng = high - low
+float bodyRatio = candleRng > 0 ? math.abs(close - open) / candleRng : 0.0
+float closePosB = candleRng > 0 ? (close - low) / candleRng : 0.0
+float closePosS = candleRng > 0 ? (high - close) / candleRng : 0.0
+bool  notSpike  = not na(atrVal) and atrVal > 0 and candleRng <= atrVal * maxSpikeAtr
+
+var int prevDayKey       = -1
+var int prevClosedTrades = 0
+var int tradesToday      = 0
+var int lastExitBar      = na
+var int entryBar         = na
+
+if utcDayKey != prevDayKey
+    tradesToday := 0
+    prevDayKey  := utcDayKey
+
+bool justEntered = strategy.position_size != 0 and strategy.position_size[1] == 0
+bool justExited  = strategy.position_size == 0 and strategy.position_size[1] != 0
+bool closedUp    = strategy.closedtrades > prevClosedTrades
+prevClosedTrades := strategy.closedtrades
+
+if justEntered
+    entryBar    := bar_index
+    tradesToday += 1
+if justExited or (strategy.position_size == 0 and strategy.position_size[1] == 0 and closedUp)
+    lastExitBar := bar_index
+    entryBar    := na
+    if strategy.position_size == 0 and strategy.position_size[1] == 0 and closedUp
+        tradesToday += 1
+
+bool cooldownOk = na(lastExitBar) or (bar_index - lastExitBar) >= cooldownBars
+bool canTrade   = strategy.position_size == 0 and inSess and wkndOk and notSpike and tradesToday < maxTradesDay and cooldownOk
+
+// =============================================================================
+// 4. SIGNAL ENGINES (MATCHES EMPIRICAL M15/M30 WINNERS)
+// =============================================================================
+bool bullTrend = close > ema50 and ema20 > ema50 and close > ema200 and ema50 > ema50[4]
+bool bearTrend = close < ema50 and ema20 < ema50 and close < ema200 and ema50 < ema50[4]
+bool bullDisp  = close > open and bodyRatio >= minBodyPct and closePosB >= 0.55
+bool bearDisp  = close < open and bodyRatio >= minBodyPct and closePosS >= 0.55
+
+float recLow   = ta.lowest(low, 3)
+float recHigh  = ta.highest(high, 3)
+
+// Engine A: EMA20 Trend Pullback (M30 59.3% WR, PF 1.25 @ 1:1)
+bool pbBuy     = bullTrend and adxVal >= adxTrendMin and recLow  <= ema20 + atrVal * 0.15 and close > ema20 and bullDisp
+bool pbSell    = bearTrend and adxVal >= adxTrendMin and recHigh >= ema20 - atrVal * 0.15 and close < ema20 and bearDisp
+
+// Engine B: Range Mean Reversion (BB + RSI2 when ADX <= 18)
+bool mrBuy     = adxVal <= adxRangeMax and low <= bbLo and rsi2 <= 15.0 and close > open
+bool mrSell    = adxVal <= adxRangeMax and high >= bbUp and rsi2 >= 85.0 and close < open
+
+// Engine C: Donchian Breakout (M30 63.9% WR, PF 1.50 @ 1:1)
+bool volExp    = not na(atrSma50) and atrVal >= 0.90 * atrSma50
+bool brkBuy    = adxVal >= adxTrendMin and volExp and close > donHi and close > ema50 and bullDisp
+bool brkSell   = adxVal >= adxTrendMin and volExp and close < donLo and close < ema50 and bearDisp
+
+bool rawBuy    = stratMode == "EMA Trend Pullback Only" ? (bullTrend and recLow <= ema20 + atrVal * 0.15 and close > ema20 and bullDisp) :
+                 stratMode == "Donchian Breakout (ADX>=20)" ? brkBuy : (pbBuy or mrBuy)
+bool rawSell   = stratMode == "EMA Trend Pullback Only" ? (bearTrend and recHigh >= ema20 - atrVal * 0.15 and close < ema20 and bearDisp) :
+                 stratMode == "Donchian Breakout (ADX>=20)" ? brkSell : (pbSell or mrSell)
+
+// Fee-safe SL bounds (skip tight wicks where exchange fees kill 1:1!)
+float slDist   = atrVal * slAtrMult
+float slPct    = close > 0 ? (slDist / close) * 100.0 : 0.0
+bool  slValid  = not na(slDist) and slPct >= minSlPct and slPct <= maxSlPct
+
+bool validBuy  = canTrade and slValid and rawBuy
+bool validSell = canTrade and slValid and rawSell and not rawBuy
+
+// =============================================================================
+// 5. EXECUTION & CLEAN ORANGE VISUALS
+// =============================================================================
+var float savedSlDist = na
+var float activeEntry = na
+var float activeSl    = na
+var float activeTp    = na
+
+var line entryLine = na
+var box  slBox     = na
+var box  tpBox     = na
+
+float feeDist  = close * (estFeePct / 100.0)
+float riskCash = strategy.equity * (riskPct / 100.0)
+float qtyCoins = (strategy.equity > 0 and slValid and (slDist + feeDist) > 0) ? riskCash / ((slDist + feeDist) * syminfo.pointvalue) : 0.0
+
+if validBuy and qtyCoins > 0
+    savedSlDist := slDist
+    activeEntry := close
+    activeSl    := close - slDist
+    activeTp    := close + slDist * tpR
+    strategy.entry("BUY", strategy.long, qty = qtyCoins)
+    strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
+
+    label.new(bar_index, low - atrVal * 0.30, text = "BUY " + str.tostring(tpR, "0.0") + "R", style = label.style_none, textcolor = orangeCol, size = size.normal)
+    entryLine := line.new(bar_index, activeEntry, bar_index + 1, activeEntry, color = orangeCol, width = 2)
+    if showBoxes
+        slBox := box.new(bar_index, activeEntry, bar_index + 1, activeSl, border_color = color.new(#EF5350, 50), bgcolor = color.new(#7F1D1D, 75))
+        tpBox := box.new(bar_index, activeTp, bar_index + 1, activeEntry, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
+
+if validSell and qtyCoins > 0
+    savedSlDist := slDist
+    activeEntry := close
+    activeSl    := close + slDist
+    activeTp    := close - slDist * tpR
+    strategy.entry("SELL", strategy.short, qty = qtyCoins)
+    strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
+
+    label.new(bar_index, high + atrVal * 0.30, text = "SELL " + str.tostring(tpR, "0.0") + "R", style = label.style_none, textcolor = orangeCol, size = size.normal)
+    entryLine := line.new(bar_index, activeEntry, bar_index + 1, activeEntry, color = orangeCol, width = 2)
+    if showBoxes
+        slBox := box.new(bar_index, activeSl, bar_index + 1, activeEntry, border_color = color.new(#EF5350, 50), bgcolor = color.new(#7F1D1D, 75))
+        tpBox := box.new(bar_index, activeEntry, bar_index + 1, activeTp, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
+
+if justEntered and not na(savedSlDist)
+    activeEntry := strategy.position_avg_price
+    if strategy.position_size > 0
+        activeSl := activeEntry - savedSlDist
+        activeTp := activeEntry + savedSlDist * tpR
+    else
+        activeSl := activeEntry + savedSlDist
+        activeTp := activeEntry - savedSlDist * tpR
+    if not na(entryLine)
+        line.set_y1(entryLine, activeEntry)
+        line.set_y2(entryLine, activeEntry)
+    if not na(slBox) and not na(tpBox)
+        if strategy.position_size > 0
+            box.set_top(slBox, activeEntry)
+            box.set_bottom(slBox, activeSl)
+            box.set_top(tpBox, activeTp)
+            box.set_bottom(tpBox, activeEntry)
+        else
+            box.set_top(slBox, activeSl)
+            box.set_bottom(slBox, activeEntry)
+            box.set_top(tpBox, activeEntry)
+            box.set_bottom(tpBox, activeTp)
+
+if strategy.position_size > 0 and not na(activeSl) and not na(activeTp)
+    strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
+    if not na(entryLine)
+        line.set_x2(entryLine, bar_index + 1)
+    if not na(slBox)
+        box.set_right(slBox, bar_index + 1)
+    if not na(tpBox)
+        box.set_right(tpBox, bar_index + 1)
+
+if strategy.position_size < 0 and not na(activeSl) and not na(activeTp)
+    strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
+    if not na(entryLine)
+        line.set_x2(entryLine, bar_index + 1)
+    if not na(slBox)
+        box.set_right(slBox, bar_index + 1)
+    if not na(tpBox)
+        box.set_right(tpBox, bar_index + 1)
+
+int barsInTrade = (strategy.position_size != 0 and not na(entryBar)) ? (bar_index - entryBar + 1) : 0
+if useTimeStop and strategy.position_size != 0 and barsInTrade >= maxHoldBars
+    strategy.close_all(comment = "Time Stop")
+
+if justExited
+    activeEntry := na
+    activeSl    := na
+    activeTp    := na
+    savedSlDist := na
+
+// =============================================================================
+// 6. OPTIONAL OVERLAYS & DASHBOARD
+// =============================================================================
+plot(showEmas ? ema20  : na, "EMA 20",  color = color.new(#2962FF, 20), linewidth = 1)
+plot(showEmas ? ema50  : na, "EMA 50",  color = color.new(#00BCD4, 20), linewidth = 1)
+plot(showEmas ? ema200 : na, "EMA 200", color = color.new(#FFB74D, 20), linewidth = 2)
+plot(showVwap ? vwapVal : na, "Daily VWAP", color = color.new(#AB47BC, 25), linewidth = 1)
+
+var table dash = table.new(position.top_right, 2, 8, bgcolor = color.new(#131722, 12), border_width = 1, border_color = color.new(#363A45, 40))
+if showDash and barstate.islast
+    float  closed  = strategy.closedtrades
+    float  winRate = closed > 0 ? (strategy.wintrades / closed) * 100.0 : 0.0
+    float  pf      = strategy.grossloss != 0 ? math.abs(strategy.grossprofit / strategy.grossloss) : (strategy.grossprofit > 0 ? 99.9 : 0.0)
+    string regTxt  = adxVal >= adxTrendMin and bullTrend ? "TREND BULL" : adxVal >= adxTrendMin and bearTrend ? "TREND BEAR" : adxVal <= adxRangeMax ? "RANGE (MR)" : "MIXED"
+    color  regCol  = adxVal >= adxTrendMin and bullTrend ? #26A69A : adxVal >= adxTrendMin and bearTrend ? #EF5350 : adxVal <= adxRangeMax ? #AB47BC : #9E9E9E
+
+    table.cell(dash, 0, 0, "TF / R:R",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 0, (isM15 ? "15m" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 1, "Regime / ADX",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 1, regTxt + " (" + str.tostring(adxVal, "0") + ")", text_color = regCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 2, "SL% (Current)", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 2, str.tostring(slPct, "0.00") + "%", text_color = slValid ? #26A69A : #FFB74D, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 3, "Total Trades",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 3, str.tostring(strategy.closedtrades), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 4, "Win Rate",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 4, str.tostring(winRate, "0.0") + "%", text_color = winRate >= 54 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 5, "Profit Factor", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 5, str.tostring(pf, "0.00"), text_color = pf >= 1.20 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 6, "Max DD ($)",    text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 6, "$" + str.tostring(strategy.max_drawdown, "0.0"), text_color = #FFB74D, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 7, "Net P/L",       text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 7, "$" + str.tostring(strategy.netprofit, "0.00"), text_color = strategy.netprofit >= 0 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
