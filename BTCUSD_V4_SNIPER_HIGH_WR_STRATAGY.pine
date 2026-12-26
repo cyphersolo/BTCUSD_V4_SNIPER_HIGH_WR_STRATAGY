@@ -1,7 +1,7 @@
 //@version=6
 strategy(
-    "BTCUSD V3 - M30 High-WR Pullback + BB RSI2",
-    shorttitle = "BTCUSD V3 60WR",
+    "BTCUSD V4 - Fast M15/M30 Sniper (No 4H, 24/7)",
+    shorttitle = "BTCUSD V4 Fast",
     overlay = true,
     initial_capital = 10000,
     currency = currency.USD,
@@ -19,25 +19,22 @@ strategy(
 )
 
 // =============================================================================
-// 1. INPUTS (High-WR Pullback Engines | 4H EMA50 Aligned | Zero Margin Calls)
+// 1. INPUTS (30m Max Timeframe | Zero 4H Wait | 24/7 High-Frequency Pullbacks)
 // =============================================================================
-string grpCore = "1. High-WR Engine & 4H Filter"
-string stratMode    = input.string("Combined (BB RSI2 + EMA20 PB)", "Strategy Mode", options = ["Combined (BB RSI2 + EMA20 PB)", "BB + RSI(2) Sniper Only", "EMA20 Pullback (ADX>=25) Only"], group = grpCore)
-bool   useHtfFilter = input.bool(true,  "Require 4H EMA 50 Trend Alignment", group = grpCore)
-string htfTf        = input.timeframe("240", "HTF Bias Timeframe", group = grpCore)
-int    htfEmaLen    = input.int(50,     "HTF EMA Length", minval = 10, maxval = 200, group = grpCore)
-bool   reqHtfSlope  = input.bool(true,  "Require HTF EMA Rising / Falling", group = grpCore)
+string grpCore = "1. Fast Pullback Engine (Max TF = 30m)"
+string stratMode    = input.string("Combined (BB RSI2 + EMA20 PB)", "Strategy Mode", options = ["Combined (BB RSI2 + EMA20 PB)", "BB + RSI(2) Sniper Only", "EMA20 Pullback Only"], group = grpCore)
+string trendSrc     = input.string("Chart EMA 50 (Fastest)", "Trend Filter (Max 30m)", options = ["Chart EMA 50 (Fastest)", "30m EMA 50", "Off (All Directions)"], group = grpCore)
 int    bbLen        = input.int(20,     "Bollinger Band Length", minval = 10, maxval = 50, group = grpCore)
 float  bbMult       = input.float(2.0,  "Bollinger Band StdDev", minval = 1.0, maxval = 3.0, step = 0.1, group = grpCore)
-float  rsi2LongMax  = input.float(15.0, "BB Dip Max RSI(2) (BUY)", minval = 2.0, maxval = 35.0, step = 1.0, group = grpCore)
-float  rsi2ShortMin = input.float(85.0, "BB Rally Min RSI(2) (SELL)", minval = 65.0, maxval = 98.0, step = 1.0, group = grpCore)
-float  adxMinPb     = input.float(18.0, "EMA20 PB Min ADX(14)", minval = 10.0, maxval = 40.0, step = 1.0, group = grpCore)
+float  rsi2LongMax  = input.float(20.0, "BB Dip Max RSI(2) (BUY)", minval = 5.0, maxval = 40.0, step = 1.0, group = grpCore)
+float  rsi2ShortMin = input.float(80.0, "BB Rally Min RSI(2) (SELL)", minval = 60.0, maxval = 95.0, step = 1.0, group = grpCore)
+float  adxMinPb     = input.float(16.0, "EMA20 PB Min ADX(14)", minval = 8.0, maxval = 35.0, step = 1.0, group = grpCore)
 float  minBodyPct   = input.float(0.35, "EMA20 PB Min Candle Body Ratio", minval = 0.1, maxval = 0.85, step = 0.05, group = grpCore)
 
-string grpSess = "2. Session, Weekend & Volatility Filters (24/7 Default)"
+string grpSess = "2. Session & Volatility Filters (24/7 Default)"
 bool   useSession   = input.bool(false, "Restrict to Institutional Hours (OFF = 24/7)", group = grpSess)
 string tradeSession = input.session("0800-2100", "Session Window (UTC)", group = grpSess)
-bool   skipWeekend  = input.bool(false, "Skip Low-Liquidity Weekends", group = grpSess)
+bool   skipWeekend  = input.bool(false, "Skip Weekends", group = grpSess)
 int    atrLen       = input.int(14,     "ATR Length", minval = 5, group = grpSess)
 float  maxSpikeAtr  = input.float(2.5,  "Skip Flash-Wick Candles (> ATR)", minval = 1.5, maxval = 5.0, step = 0.1, group = grpSess)
 int    maxTradesDay = input.int(12,     "Max Trades / Day (UTC)", minval = 1, maxval = 30, group = grpSess)
@@ -46,13 +43,13 @@ int    cooldownBars = input.int(1,      "Cooldown Bars After Exit", minval = 0, 
 string grpRisk = "3. Risk, Fee-Safe Stops & Target R:R"
 float  riskPct      = input.float(1.0,  "Risk Per Trade (% Equity)", minval = 0.1, maxval = 5.0, step = 0.1, group = grpRisk)
 float  maxLev       = input.float(3.0,  "Max Position Leverage (1.0 = Spot)", minval = 1.0, maxval = 10.0, step = 0.5, group = grpRisk)
-float  tpR          = input.float(1.0,  "Reward : Risk Target (0.8 / 1.0)", minval = 0.6, maxval = 3.0, step = 0.1, group = grpRisk)
+float  tpR          = input.float(1.0,  "Reward : Risk Target (1.0)", minval = 0.6, maxval = 3.0, step = 0.1, group = grpRisk)
 float  slAtrMult    = input.float(2.0,  "Stop Loss ATR Mult", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
-float  minSlPctIn   = input.float(0.0,  "Manual Min SL % (0 = Auto 15m/30m)", minval = 0.0, maxval = 2.0, step = 0.05, group = grpRisk)
-float  maxSlPctIn   = input.float(0.0,  "Manual Max SL % (0 = Auto 15m/30m)", minval = 0.0, maxval = 8.0, step = 0.25, group = grpRisk)
+float  minSlPctIn   = input.float(0.0,  "Manual Min SL % (0 = Auto)", minval = 0.0, maxval = 2.0, step = 0.05, group = grpRisk)
+float  maxSlPctIn   = input.float(0.0,  "Manual Max SL % (0 = Auto)", minval = 0.0, maxval = 8.0, step = 0.25, group = grpRisk)
 float  estFeePct    = input.float(0.04, "Est Round-Trip Maker Fee %", minval = 0.0, maxval = 0.30, step = 0.01, group = grpRisk)
 bool   useTimeStop  = input.bool(true,  "Close Stale Trades (Max Hold)", group = grpRisk)
-int    maxHoldBars  = input.int(36,     "Max Hold Bars", minval = 8, maxval = 120, group = grpRisk)
+int    maxHoldBars  = input.int(24,     "Max Hold Bars", minval = 6, maxval = 120, group = grpRisk)
 
 string grpVis = "4. Clean Chart Visuals (Orange Entry + BUY/SELL)"
 color  orangeCol    = input.color(#FF9800, "Entry Line & BUY/SELL Color", group = grpVis)
@@ -61,11 +58,11 @@ bool   showEmas     = input.bool(false, "Show EMA 20 / 50 & BB", group = grpVis)
 bool   showDash     = input.bool(true,  "Show Performance Dashboard", group = grpVis)
 
 // =============================================================================
-// 2. INDICATORS & NON-REPAINTING 4H EMA 50 FILTER
+// 2. INDICATORS (MAX TIMEFRAME = 30m, ZERO 4H LAG)
 // =============================================================================
-int   tfSec    = nz(timeframe.in_seconds(timeframe.period), 1800)
-bool  isM15    = tfSec <= 900
-float minSlPct = minSlPctIn > 0 ? minSlPctIn : (isM15 ? 0.25 : 0.30)
+int   tfSec    = nz(timeframe.in_seconds(timeframe.period), 900)
+bool  isM15OrL = tfSec <= 900
+float minSlPct = minSlPctIn > 0 ? minSlPctIn : (isM15OrL ? 0.25 : 0.30)
 float maxSlPct = maxSlPctIn > 0 ? maxSlPctIn : 4.50
 
 float ema20    = ta.ema(close, 20)
@@ -75,21 +72,22 @@ float rsi2     = ta.rsi(close, 2)
 [_, _, adxVal] = ta.dmi(14, 14)
 [bbMid, bbUp, bbLo] = ta.bb(close, bbLen, bbMult)
 
-f_htf(int len) =>
-    float e = ta.ema(close, len)
-    [close[1], e[1], e[2]]
+// Optional 30m EMA 50 (only if selected; never higher than 30m!)
+f_m30() =>
+    float e50 = ta.ema(close, 50)
+    [close[1], e50[1]]
 
-[htfClose, htfEma, htfEmaPrev] = request.security(
+[m30Close, m30Ema50] = request.security(
     syminfo.tickerid,
-    htfTf,
-    f_htf(htfEmaLen),
+    "30",
+    f_m30(),
     gaps = barmerge.gaps_off,
     lookahead = barmerge.lookahead_on
 )
 
-bool htfReady  = not na(htfClose) and not na(htfEma) and not na(htfEmaPrev)
-bool htfBullOk = not useHtfFilter or (htfReady and htfClose > htfEma and (not reqHtfSlope or htfEma >= htfEmaPrev))
-bool htfBearOk = not useHtfFilter or (htfReady and htfClose < htfEma and (not reqHtfSlope or htfEma <= htfEmaPrev))
+bool m30Ready = not na(m30Close) and not na(m30Ema50)
+bool biasBull = trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close > m30Ema50) : (close > ema50)
+bool biasBear = trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close < m30Ema50) : (close < ema50)
 
 // =============================================================================
 // 3. SESSION, WEEKEND & TRADE COUNTERS
@@ -133,19 +131,17 @@ bool cooldownOk = na(lastExitBar) or (bar_index - lastExitBar) >= cooldownBars
 bool canTrade   = strategy.position_size == 0 and inSess and wkndOk and notSpike and tradesToday < maxTradesDay and cooldownOk
 
 // =============================================================================
-// 4. HIGH-WR PULLBACK SIGNALS (NO CHASING BREAKOUTS!)
+// 4. HIGH-FREQUENCY PULLBACK SIGNALS (NO 4H WAIT!)
 // =============================================================================
-// Engine A: BB(20,2) Outer Touch + RSI(2) Extreme + Turning Candle inside 4H Trend
-bool allowBb = stratMode != "EMA20 Pullback (ADX>=25) Only"
-bool bbBuy   = allowBb and htfBullOk and low <= bbLo and rsi2 <= rsi2LongMax and close > open
-bool bbSell  = allowBb and htfBearOk and high >= bbUp and rsi2 >= rsi2ShortMin and close < open
+bool allowBb = stratMode != "EMA20 Pullback Only"
+bool bbBuy   = allowBb and biasBull and low  <= bbLo and rsi2 <= rsi2LongMax  and close > open
+bool bbSell  = allowBb and biasBear and high >= bbUp and rsi2 >= rsi2ShortMin and close < open
 
-// Engine B: Strong-Trend EMA20 Pullback (ADX >= 25 + 4H Trend + Decisive Candle)
 bool allowPb = stratMode != "BB + RSI(2) Sniper Only"
 float recLo  = ta.lowest(low, 3)
 float recHi  = ta.highest(high, 3)
-bool pbBuy   = allowPb and htfBullOk and adxVal >= adxMinPb and close > ema50 and ema20 > ema50 and recLo <= ema20 and close > ema20 and close > open and bodyRatio >= minBodyPct
-bool pbSell  = allowPb and htfBearOk and adxVal >= adxMinPb and close < ema50 and ema20 < ema50 and recHi >= ema20 and close < ema20 and close < open and bodyRatio >= minBodyPct
+bool pbBuy   = allowPb and biasBull and adxVal >= adxMinPb and close > ema50 and ema20 > ema50 and recLo <= ema20 and close > ema20 and close > open and bodyRatio >= minBodyPct
+bool pbSell  = allowPb and biasBear and adxVal >= adxMinPb and close < ema50 and ema20 < ema50 and recHi >= ema20 and close < ema20 and close < open and bodyRatio >= minBodyPct
 
 bool rawBuy  = bbBuy or pbBuy
 bool rawSell = bbSell or pbSell
@@ -267,17 +263,17 @@ if showDash and barstate.islast
     float  closed  = strategy.closedtrades
     float  winRate = closed > 0 ? (strategy.wintrades / closed) * 100.0 : 0.0
     float  pf      = strategy.grossloss != 0 ? math.abs(strategy.grossprofit / strategy.grossloss) : (strategy.grossprofit > 0 ? 99.9 : 0.0)
-    string htfTxt  = not htfReady ? "LOADING" : htfClose > htfEma ? "BULL" : "BEAR"
-    color  htfCol  = htfClose > htfEma ? #26A69A : #EF5350
-    string gateTxt = strategy.position_size != 0 ? "IN TRADE" : not slValid ? "WAIT: SL%" : not canTrade ? "WAIT: LIMIT" : (not htfBullOk and not htfBearOk) ? "WAIT: 4H" : "SCANNING 24/7"
-    color  gateCol = strategy.position_size != 0 ? orangeCol : (slValid and canTrade and (htfBullOk or htfBearOk)) ? #26A69A : #FFB74D
+    string biasTxt = trendSrc == "Off (All Directions)" ? "BOTH" : biasBull ? "BULL" : "BEAR"
+    color  biasCol = trendSrc == "Off (All Directions)" ? color.white : biasBull ? #26A69A : #EF5350
+    string gateTxt = strategy.position_size != 0 ? "IN TRADE" : not slValid ? "WAIT: SL%" : not canTrade ? "WAIT: LIMIT" : "SCANNING 24/7"
+    color  gateCol = strategy.position_size != 0 ? orangeCol : (slValid and canTrade) ? #26A69A : #FFB74D
 
     table.cell(dash, 0, 0, "Status",        text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(dash, 1, 0, gateTxt,         text_color = gateCol,      text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 1, "TF / R:R",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 1, (isM15 ? "15m" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 2, "4H EMA50 Bias", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 2, htfTxt + " (ADX " + str.tostring(adxVal, "0") + ")", text_color = htfCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 1, 1, (isM15OrL ? "15m-" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 2, "Trend / ADX",   text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 2, biasTxt + " (ADX " + str.tostring(adxVal, "0") + ")", text_color = biasCol, text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 3, "SL% / MaxLev",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(dash, 1, 3, str.tostring(slPct, "0.00") + "% / " + str.tostring(maxLev, "0.0") + "x", text_color = slValid ? #26A69A : #FFB74D, text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 4, "Total Trades",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
