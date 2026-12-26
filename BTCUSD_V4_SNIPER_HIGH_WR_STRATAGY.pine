@@ -22,8 +22,9 @@ strategy(
 // 1. INPUTS (30m Max Timeframe | Zero 4H Wait | 24/7 High-Frequency Pullbacks)
 // =============================================================================
 string grpCore = "1. Fast Pullback Engine (Max TF = 30m)"
-string stratMode    = input.string("Combined (BB RSI2 + EMA20 PB)", "Strategy Mode", options = ["Combined (BB RSI2 + EMA20 PB)", "BB + RSI(2) Sniper Only", "EMA20 Pullback Only"], group = grpCore)
+string stratMode    = input.string("EMA20 Pullback Only", "Strategy Mode", options = ["EMA20 Pullback Only", "Combined (BB RSI2 + EMA20 PB)", "BB + RSI(2) Sniper Only"], group = grpCore)
 string trendSrc     = input.string("Chart EMA 50 (Fastest)", "Trend Filter (Max 30m)", options = ["Chart EMA 50 (Fastest)", "30m EMA 50", "Off (All Directions)"], group = grpCore)
+bool   reqEma50Slp  = input.bool(true,  "Require EMA 50 Rising / Falling (3-bar)", group = grpCore)
 int    bbLen        = input.int(20,     "Bollinger Band Length", minval = 10, maxval = 50, group = grpCore)
 float  bbMult       = input.float(2.0,  "Bollinger Band StdDev", minval = 1.0, maxval = 3.0, step = 0.1, group = grpCore)
 float  rsi2LongMax  = input.float(20.0, "BB Dip Max RSI(2) (BUY)", minval = 5.0, maxval = 40.0, step = 1.0, group = grpCore)
@@ -38,13 +39,13 @@ bool   skipWeekend  = input.bool(false, "Skip Weekends", group = grpSess)
 int    atrLen       = input.int(14,     "ATR Length", minval = 5, group = grpSess)
 float  maxSpikeAtr  = input.float(2.5,  "Skip Flash-Wick Candles (> ATR)", minval = 1.5, maxval = 5.0, step = 0.1, group = grpSess)
 int    maxTradesDay = input.int(12,     "Max Trades / Day (UTC)", minval = 1, maxval = 30, group = grpSess)
-int    cooldownBars = input.int(1,      "Cooldown Bars After Exit", minval = 0, maxval = 12, group = grpSess)
+int    cooldownBars = input.int(2,      "Cooldown Bars After Exit", minval = 0, maxval = 12, group = grpSess)
 
 string grpRisk = "3. Risk, Fee-Safe Stops & Target R:R"
 float  riskPct      = input.float(1.0,  "Risk Per Trade (% Equity)", minval = 0.1, maxval = 5.0, step = 0.1, group = grpRisk)
 float  maxLev       = input.float(3.0,  "Max Position Leverage (1.0 = Spot)", minval = 1.0, maxval = 10.0, step = 0.5, group = grpRisk)
 float  tpR          = input.float(1.0,  "Reward : Risk Target (1.0)", minval = 0.6, maxval = 3.0, step = 0.1, group = grpRisk)
-float  slAtrMult    = input.float(2.0,  "Stop Loss ATR Mult", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
+float  slAtrMult    = input.float(2.5,  "Stop Loss ATR Mult", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
 float  minSlPctIn   = input.float(0.0,  "Manual Min SL % (0 = Auto)", minval = 0.0, maxval = 2.0, step = 0.05, group = grpRisk)
 float  maxSlPctIn   = input.float(0.0,  "Manual Max SL % (0 = Auto)", minval = 0.0, maxval = 8.0, step = 0.25, group = grpRisk)
 float  estFeePct    = input.float(0.04, "Est Round-Trip Maker Fee %", minval = 0.0, maxval = 0.30, step = 0.01, group = grpRisk)
@@ -85,9 +86,11 @@ f_m30() =>
     lookahead = barmerge.lookahead_on
 )
 
-bool m30Ready = not na(m30Close) and not na(m30Ema50)
-bool biasBull = trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close > m30Ema50) : (close > ema50)
-bool biasBear = trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close < m30Ema50) : (close < ema50)
+bool m30Ready   = not na(m30Close) and not na(m30Ema50)
+bool ema50Up    = not reqEma50Slp or ema50 > ema50[3]
+bool ema50Dn    = not reqEma50Slp or ema50 < ema50[3]
+bool biasBull   = (trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close > m30Ema50) : (close > ema50)) and ema50Up
+bool biasBear   = (trendSrc == "Off (All Directions)" ? true : trendSrc == "30m EMA 50" ? (m30Ready and m30Close < m30Ema50) : (close < ema50)) and ema50Dn
 
 // =============================================================================
 // 3. SESSION, WEEKEND & TRADE COUNTERS

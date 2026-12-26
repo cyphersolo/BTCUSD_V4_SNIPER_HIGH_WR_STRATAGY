@@ -7,21 +7,21 @@ A **Pine Script v6** strategy (`BTCUSD_V4_SNIPER_HIGH_WR_STRATAGY.pine`) built f
 ## How the Strategy Works
 
 ```text
-  Trend Filter (Max TF = 30m: Chart EMA 50 by default, or 30m EMA 50 / Off)
+  Trend Filter (Max TF = 30m: Chart EMA 50 + 3-bar Slope by default, or 30m EMA 50 / Off)
         │
-        ├─── Bullish (Close > EMA 50)
-        │       ├── Engine A (BB + RSI2): Low <= BB Lower(20, 2.0) + RSI(2) <= 20 + Bullish Close
-        │       └── Engine B (EMA20 PB):  ADX(14) >= 16 + EMA20 > EMA50 + Dip to EMA20 + Reclaim (Body >= 35%)
+        ├─── Bullish (Close > EMA 50 & EMA 50 rising)
+        │       └── EMA20 Pullback (Default): ADX(14) >= 16 + EMA20 > EMA50 + Dip to EMA20 + Reclaim (Body >= 35%)
+        │           [Optional: BB + RSI(2) <= 20 Sniper]
         │
-        └─── Bearish (Close < EMA 50)
-                ├── Engine A (BB + RSI2): High >= BB Upper(20, 2.0) + RSI(2) >= 80 + Bearish Close
-                └── Engine B (EMA20 PB):  ADX(14) >= 16 + EMA20 < EMA50 + Rally to EMA20 + Reject (Body >= 35%)
+        └─── Bearish (Close < EMA 50 & EMA 50 falling)
+                └── EMA20 Pullback (Default): ADX(14) >= 16 + EMA20 < EMA50 + Rally to EMA20 + Reject (Body >= 35%)
+                    [Optional: BB + RSI(2) >= 80 Sniper]
 ```
 
 ### 1. Fast Trend Filter (Max Timeframe = `30m`, No `4H`)
-- Uses **`Chart EMA 50 (Fastest)`** by default (zero multi-hour wait), with an option in Settings to use **`30m EMA 50`** or **`Off (All Directions)`**.
+- Uses **`Chart EMA 50 (Fastest)`** with a **3-bar EMA 50 slope** (`ema50 > ema50[3]` for BUY, `ema50 < ema50[3]` for SELL) by default so flat/rolling-over chop is skipped, with options for **`30m EMA 50`** or **`Off (All Directions)`**.
 
-### 2. Dual Entry Engines (`Combined` Default)
+### 2. Primary Entry Engine (`EMA20 Pullback Only` Default)
 | Engine | BUY Condition | SELL Condition |
 |---|---|---|
 | **A. BB + RSI(2) Sniper** | Price touches/pierces lower **Bollinger Band `(20, 2.0)`**, **`RSI(2) <= 20`**, and closes bullish (`close > open`). | Price touches/pierces upper **Bollinger Band `(20, 2.0)`**, **`RSI(2) >= 80`**, and closes bearish (`close < open`). |
@@ -29,8 +29,8 @@ A **Pine Script v6** strategy (`BTCUSD_V4_SNIPER_HIGH_WR_STRATAGY.pine`) built f
 
 ### 3. 24/7 Active Execution & Risk Management
 - **24/7 Every Hour:** Session and weekend filters are **OFF by default**.
-- **Frequency Guard:** Up to **`12` trades per UTC day**, **`1`-bar cooldown** after exit, and **`2.5 × ATR(14)`** flash-wick blocker.
-- **Stop-Loss & Target:** `SL = 2.0 × ATR(14)` (min **`0.25%`** on `15m`/lower, **`0.30%`** on `30m`; max `4.50%`), **`1:1.0` R:R** (`tpR = 1.0`), **`24`-bar time stop**, `1.0%` risk/trade capped at **`3.0×` leverage** (`0.02%`/side maker fee assumed).
+- **Frequency Guard:** Up to **`12` trades per UTC day**, **`2`-bar cooldown** after exit, and **`2.5 × ATR(14)`** flash-wick blocker.
+- **Stop-Loss & Target:** `SL = 2.5 × ATR(14)` (min **`0.25%`** on `15m`/lower, **`0.30%`** on `30m`; max `4.50%`), **`1:1.0` R:R** (`tpR = 1.0`), **`24`-bar time stop**, `1.0%` risk/trade capped at **`3.0×` leverage** (`0.02%`/side maker fee assumed).
 
 ### 4. Chart Visuals
 - Solid **orange** (`#FF9800`) entry line and **`BUY 1.0R` / `SELL 1.0R`** labels, translucent **red SL** / **blue TP** boxes, and a live top-right **Status** dashboard (`SCANNING 24/7`, `IN TRADE`, `WAIT: SL%`).
@@ -41,9 +41,8 @@ A **Pine Script v6** strategy (`BTCUSD_V4_SNIPER_HIGH_WR_STRATAGY.pine`) built f
 
 | Dataset | Trades | Win Rate | Profit Factor | Net Return (`R`) |
 |---|---:|---:|---:|---:|
-| **`15m` (`60d`, `Chart EMA 50`, `ADX >= 15`)** | **206** (~3.4/day) | **60.7%** | **1.334** | **`+26.81R`** |
-| **`15m` (`60d`, `30m EMA 50`, `ADX >= 15`)** | **201** (~3.3/day) | **59.2%** | **1.291** | **`+23.43R`** |
-| `30m` (`60d`, `Chart EMA 50`, `ADX >= 18`) | 99 | 53.5% | 1.117 | `+5.18R` |
+| **`15m` (`60d`, `EMA20 PB`, `SL 2.5×ATR`, `EMA50 slope(3)`, `cd=2`)** | **163** (~2.7/day) | **63.8%** | **1.636** | **`+32.66R`** |
+| **`30m` (`60d`, `EMA20 PB`, `SL 2.5×ATR`, `EMA50 slope(3)`, `cd=2`)** | **83** | **55.4%** | **1.286** | **`+9.25R`** |
 
 > **Note:** Yahoo Finance 60-day `15m`/`30m` bars are indicative mid-quotes; always verify on your own TradingView feed and real exchange fees before trading live capital.
 
