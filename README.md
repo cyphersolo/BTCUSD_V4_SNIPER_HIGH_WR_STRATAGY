@@ -29,15 +29,15 @@ By default, **Strategy Mode** runs **`Combined (BB RSI2 + EMA20 PB)`** (you can 
 | Engine | BUY Condition (inside 4H Uptrend) | SELL Condition (inside 4H Downtrend) |
 |---|---|---|
 | **A. BB + RSI(2) Sniper** | Price touches/pierces lower **Bollinger Band `(20, 2.0)`**, **`RSI(2) <= 15`**, and candle closes bullish (`close > open`). | Price touches/pierces upper **Bollinger Band `(20, 2.0)`**, **`RSI(2) >= 85`**, and candle closes bearish (`close < open`). |
-| **B. EMA 20 Trend Pullback** | **`ADX(14) >= 25`**, `Close > EMA 50`, `EMA 20 > EMA 50`, low dipped to `EMA 20` within last 3 bars, candle reclaims `EMA 20` with `body >= 45%` of range. | **`ADX(14) >= 25`**, `Close < EMA 50`, `EMA 20 < EMA 50`, high rallied to `EMA 20` within last 3 bars, candle closes below `EMA 20` with `body >= 45%` of range. |
+| **B. EMA 20 Trend Pullback** | **`ADX(14) >= 18`**, `Close > EMA 50`, `EMA 20 > EMA 50`, low dipped to `EMA 20` within last 3 bars, candle reclaims `EMA 20` with `body >= 35%` of range. | **`ADX(14) >= 18`**, `Close < EMA 50`, `EMA 20 < EMA 50`, high rallied to `EMA 20` within last 3 bars, candle closes below `EMA 20` with `body >= 35%` of range. |
 
-### 3. Session, Volatility & Trade-Limit Filters
-- **Active Hours:** `08:00–21:00 UTC` (institutional European/US liquidity; weekends optional via `Skip Low-Liquidity Weekends`).
+### 3. Session, Volatility & Trade-Limit Filters (24/7 Active Default)
+- **24/7 Every Hour:** Session & weekend filters are **OFF by default** so the strategy runs every hour of every day (you can still enable `08:00–21:00 UTC` or weekend skip in Settings).
 - **Flash-Wick Filter:** Skips signal candles whose High–Low range exceeds `2.5 × ATR(14)`.
-- **Frequency Guard:** Maximum **`4` trades per UTC day** and a **`1`-bar cooldown** after any exit.
+- **Frequency Guard:** Up to **`12` trades per UTC day** and a **`1`-bar cooldown** after any exit.
 
 ### 4. Risk Management, Fee-Safe Stops & Exits
-- **Stop-Loss (`SL`):** `2.0 × ATR(14)`. Signals with an SL tighter than `0.50%` (`0.45%` on `15m`) or wider than `4.50%` are skipped so exchange fees don't erode `1:1` expectancy.
+- **Stop-Loss (`SL`):** `2.0 × ATR(14)`. Signals with an SL tighter than `0.30%` (`0.25%` on `15m`) or wider than `4.50%` are skipped so exchange fees don't erode `1:1` expectancy.
 - **Take-Profit (`TP`):** Default **`1:1.0` R:R** (`tpR = 1.0`, adjustable from `0.6` to `3.0`).
 - **Position Sizing:** Risks **`1.0%` of equity** per trade (factoring in a `0.04%` round-trip fee buffer) and caps notional exposure at **`3.0×` max leverage** (`1.0×` for spot) to prevent margin calls.
 - **Time Stop:** Closes stale open positions after **`36` bars** (`18` hours on `30m`).

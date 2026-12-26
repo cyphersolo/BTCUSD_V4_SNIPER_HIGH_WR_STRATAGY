@@ -31,16 +31,16 @@ int    bbLen        = input.int(20,     "Bollinger Band Length", minval = 10, ma
 float  bbMult       = input.float(2.0,  "Bollinger Band StdDev", minval = 1.0, maxval = 3.0, step = 0.1, group = grpCore)
 float  rsi2LongMax  = input.float(15.0, "BB Dip Max RSI(2) (BUY)", minval = 2.0, maxval = 35.0, step = 1.0, group = grpCore)
 float  rsi2ShortMin = input.float(85.0, "BB Rally Min RSI(2) (SELL)", minval = 65.0, maxval = 98.0, step = 1.0, group = grpCore)
-float  adxMinPb     = input.float(25.0, "EMA20 PB Min ADX(14)", minval = 15.0, maxval = 40.0, step = 1.0, group = grpCore)
-float  minBodyPct   = input.float(0.45, "EMA20 PB Min Candle Body Ratio", minval = 0.2, maxval = 0.85, step = 0.05, group = grpCore)
+float  adxMinPb     = input.float(18.0, "EMA20 PB Min ADX(14)", minval = 10.0, maxval = 40.0, step = 1.0, group = grpCore)
+float  minBodyPct   = input.float(0.35, "EMA20 PB Min Candle Body Ratio", minval = 0.1, maxval = 0.85, step = 0.05, group = grpCore)
 
-string grpSess = "2. Session, Weekend & Volatility Filters"
-bool   useSession   = input.bool(true,  "Active Institutional Hours (08-21 UTC)", group = grpSess)
+string grpSess = "2. Session, Weekend & Volatility Filters (24/7 Default)"
+bool   useSession   = input.bool(false, "Restrict to Institutional Hours (OFF = 24/7)", group = grpSess)
 string tradeSession = input.session("0800-2100", "Session Window (UTC)", group = grpSess)
 bool   skipWeekend  = input.bool(false, "Skip Low-Liquidity Weekends", group = grpSess)
 int    atrLen       = input.int(14,     "ATR Length", minval = 5, group = grpSess)
 float  maxSpikeAtr  = input.float(2.5,  "Skip Flash-Wick Candles (> ATR)", minval = 1.5, maxval = 5.0, step = 0.1, group = grpSess)
-int    maxTradesDay = input.int(4,      "Max Trades / Day (UTC)", minval = 1, maxval = 12, group = grpSess)
+int    maxTradesDay = input.int(12,     "Max Trades / Day (UTC)", minval = 1, maxval = 30, group = grpSess)
 int    cooldownBars = input.int(1,      "Cooldown Bars After Exit", minval = 0, maxval = 12, group = grpSess)
 
 string grpRisk = "3. Risk, Fee-Safe Stops & Target R:R"
@@ -65,7 +65,7 @@ bool   showDash     = input.bool(true,  "Show Performance Dashboard", group = gr
 // =============================================================================
 int   tfSec    = nz(timeframe.in_seconds(timeframe.period), 1800)
 bool  isM15    = tfSec <= 900
-float minSlPct = minSlPctIn > 0 ? minSlPctIn : (isM15 ? 0.45 : 0.50)
+float minSlPct = minSlPctIn > 0 ? minSlPctIn : (isM15 ? 0.25 : 0.30)
 float maxSlPct = maxSlPctIn > 0 ? maxSlPctIn : 4.50
 
 float ema20    = ta.ema(close, 20)
@@ -262,27 +262,31 @@ plot(showEmas ? ema50 : na, "EMA 50", color = color.new(#00BCD4, 20), linewidth 
 plot(showEmas ? bbUp  : na, "BB Up",  color = color.new(#EF5350, 45), linewidth = 1)
 plot(showEmas ? bbLo  : na, "BB Lo",  color = color.new(#26A69A, 45), linewidth = 1)
 
-var table dash = table.new(position.top_right, 2, 8, bgcolor = color.new(#131722, 12), border_width = 1, border_color = color.new(#363A45, 40))
+var table dash = table.new(position.top_right, 2, 9, bgcolor = color.new(#131722, 12), border_width = 1, border_color = color.new(#363A45, 40))
 if showDash and barstate.islast
     float  closed  = strategy.closedtrades
     float  winRate = closed > 0 ? (strategy.wintrades / closed) * 100.0 : 0.0
     float  pf      = strategy.grossloss != 0 ? math.abs(strategy.grossprofit / strategy.grossloss) : (strategy.grossprofit > 0 ? 99.9 : 0.0)
     string htfTxt  = not htfReady ? "LOADING" : htfClose > htfEma ? "BULL" : "BEAR"
     color  htfCol  = htfClose > htfEma ? #26A69A : #EF5350
+    string gateTxt = strategy.position_size != 0 ? "IN TRADE" : not slValid ? "WAIT: SL%" : not canTrade ? "WAIT: LIMIT" : (not htfBullOk and not htfBearOk) ? "WAIT: 4H" : "SCANNING 24/7"
+    color  gateCol = strategy.position_size != 0 ? orangeCol : (slValid and canTrade and (htfBullOk or htfBearOk)) ? #26A69A : #FFB74D
 
-    table.cell(dash, 0, 0, "TF / R:R",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 0, (isM15 ? "15m" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 1, "4H EMA50 Bias", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 1, htfTxt + " (ADX " + str.tostring(adxVal, "0") + ")", text_color = htfCol, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 2, "SL% / MaxLev",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 2, str.tostring(slPct, "0.00") + "% / " + str.tostring(maxLev, "0.0") + "x", text_color = slValid ? #26A69A : #FFB74D, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 3, "Total Trades",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 3, str.tostring(strategy.closedtrades), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 4, "Win Rate",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 4, str.tostring(winRate, "0.0") + "%", text_color = winRate >= 58 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 5, "Profit Factor", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 5, str.tostring(pf, "0.00"), text_color = pf >= 1.20 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 6, "Max DD ($)",    text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 6, "$" + str.tostring(strategy.max_drawdown, "0.0"), text_color = #FFB74D, text_size = size.small, text_halign = text.align_right)
-    table.cell(dash, 0, 7, "Net P/L",       text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 7, "$" + str.tostring(strategy.netprofit, "0.00"), text_color = strategy.netprofit >= 0 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 0, "Status",        text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 0, gateTxt,         text_color = gateCol,      text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 1, "TF / R:R",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 1, (isM15 ? "15m" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 2, "4H EMA50 Bias", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 2, htfTxt + " (ADX " + str.tostring(adxVal, "0") + ")", text_color = htfCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 3, "SL% / MaxLev",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 3, str.tostring(slPct, "0.00") + "% / " + str.tostring(maxLev, "0.0") + "x", text_color = slValid ? #26A69A : #FFB74D, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 4, "Total Trades",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 4, str.tostring(strategy.closedtrades), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 5, "Win Rate",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 5, str.tostring(winRate, "0.0") + "%", text_color = winRate >= 58 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 6, "Profit Factor", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 6, str.tostring(pf, "0.00"), text_color = pf >= 1.20 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 7, "Max DD ($)",    text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 7, "$" + str.tostring(strategy.max_drawdown, "0.0"), text_color = #FFB74D, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 0, 8, "Net P/L",       text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(dash, 1, 8, "$" + str.tostring(strategy.netprofit, "0.00"), text_color = strategy.netprofit >= 0 ? #26A69A : #EF5350, text_size = size.small, text_halign = text.align_right)
