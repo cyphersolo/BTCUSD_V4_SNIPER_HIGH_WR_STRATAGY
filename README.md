@@ -30,7 +30,10 @@ A **Pine Script v6** strategy (`BTCUSD_V4_SNIPER_HIGH_WR_STRATAGY.pine`) built f
 ### 3. 24/7 Active Execution & Risk Management
 - **24/7 Every Hour:** Session and weekend filters are **OFF by default**.
 - **Frequency Guard:** Up to **`12` trades per UTC day**, **`2`-bar cooldown** after exit, and **`2.5 × ATR(14)`** flash-wick blocker.
-- **Stop-Loss & Target:** `SL = 2.5 × ATR(14)` (min **`0.25%`** on `15m`/lower, **`0.30%`** on `30m`; max `4.50%`), **`1:1.0` R:R** (`tpR = 1.0`), **`24`-bar time stop**, `1.0%` risk/trade capped at **`3.0×` leverage** (`0.02%`/side maker fee assumed).
+- **Stop-Loss & Dynamic `TP1` / `TP2`:**
+  - `SL = 2.5 × ATR(14)` (min **`0.25%`** on `15m`/lower, **`0.30%`** on `30m`; max `4.50%`), `24`-bar time stop, `1.0%` risk/trade capped at **`3.0×` leverage** (`0.02%`/side maker fee assumed).
+  - **Normal Signals:** `100%` exit at **`TP1 = 1:1.0` R:R** (`BUY 1.0R` / `SELL 1.0R`).
+  - **Strong Signals (`ADX >= 22` & `Body >= 45%`):** Closes **`50%` at `TP1 (1:1)`**, moves SL to **Breakeven (+fees)**, and lets the remaining **`50%` run to `TP2 (1:2)`** (`BUY 1:2` / `SELL 1:2`).
 
 ### 4. Chart Visuals
 - Solid **orange** (`#FF9800`) entry line and **`BUY 1.0R` / `SELL 1.0R`** labels, translucent **red SL** / **blue TP** boxes, and a live top-right **Status** dashboard (`SCANNING 24/7`, `IN TRADE`, `WAIT: SL%`).
@@ -41,8 +44,9 @@ A **Pine Script v6** strategy (`BTCUSD_V4_SNIPER_HIGH_WR_STRATAGY.pine`) built f
 
 | Dataset | Trades | Win Rate | Profit Factor | Net Return (`R`) |
 |---|---:|---:|---:|---:|
-| **`15m` (`60d`, `EMA20 PB`, `SL 2.5×ATR`, `EMA50 slope(3)`, `cd=2`)** | **163** (~2.7/day) | **63.8%** | **1.636** | **`+32.66R`** |
-| **`30m` (`60d`, `EMA20 PB`, `SL 2.5×ATR`, `EMA50 slope(3)`, `cd=2`)** | **83** | **55.4%** | **1.286** | **`+9.25R`** |
+| **`15m` (`60d`, `Strong TP1 1:1 + TP2 1:2 + BE`)** | **156** (239 exits) | **65.4%** | **1.697** | **`+32.72R`** |
+| `15m` (`60d`, `1:1 Only`, `SL 2.5×ATR`) | 163 (~2.7/day) | 63.8% | 1.636 | `+32.66R` |
+| `30m` (`60d`, `1:1 Only`, `SL 2.5×ATR`) | 83 | 55.4% | 1.286 | `+9.25R` |
 
 > **Note:** Yahoo Finance 60-day `15m`/`30m` bars are indicative mid-quotes; always verify on your own TradingView feed and real exchange fees before trading live capital.
 
