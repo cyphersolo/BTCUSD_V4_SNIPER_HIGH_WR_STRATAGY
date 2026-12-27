@@ -30,7 +30,7 @@ float  bbMult       = input.float(2.0,  "Bollinger Band StdDev", minval = 1.0, m
 float  rsi2LongMax  = input.float(20.0, "BB Dip Max RSI(2) (BUY)", minval = 5.0, maxval = 40.0, step = 1.0, group = grpCore)
 float  rsi2ShortMin = input.float(80.0, "BB Rally Min RSI(2) (SELL)", minval = 60.0, maxval = 95.0, step = 1.0, group = grpCore)
 float  adxMinPb     = input.float(16.0, "EMA20 PB Min ADX(14)", minval = 8.0, maxval = 35.0, step = 1.0, group = grpCore)
-float  minBodyPct   = input.float(0.35, "EMA20 PB Min Candle Body Ratio", minval = 0.1, maxval = 0.85, step = 0.05, group = grpCore)
+float  minBodyPct   = input.float(0.40, "EMA20 PB Min Candle Body Ratio", minval = 0.1, maxval = 0.85, step = 0.05, group = grpCore)
 
 string grpSess = "2. Session & Volatility Filters (24/7 Default)"
 bool   useSession   = input.bool(false, "Restrict to Institutional Hours (OFF = 24/7)", group = grpSess)
@@ -44,13 +44,8 @@ int    cooldownBars = input.int(2,      "Cooldown Bars After Exit", minval = 0, 
 string grpRisk = "3. Risk, Fee-Safe Stops & Target R:R"
 float  riskPct      = input.float(1.0,  "Risk Per Trade (% Equity)", minval = 0.1, maxval = 5.0, step = 0.1, group = grpRisk)
 float  maxLev       = input.float(3.0,  "Max Position Leverage (1.0 = Spot)", minval = 1.0, maxval = 10.0, step = 0.5, group = grpRisk)
-float  tpR          = input.float(1.0,  "TP1 Reward : Risk (1.0)", minval = 0.6, maxval = 3.0, step = 0.1, group = grpRisk)
-bool   useTp2Strong = input.bool(true,  "Strong Signal: TP1 (1:1) + TP2 (1:2)", group = grpRisk)
-float  strongAdxMin = input.float(22.0, "Strong Signal Min ADX(14)", minval = 15.0, maxval = 40.0, step = 1.0, group = grpRisk)
-float  strongBody   = input.float(0.45, "Strong Signal Min Body Ratio", minval = 0.25, maxval = 0.85, step = 0.05, group = grpRisk)
-int    tp1ClosePct  = input.int(50,     "TP1 Close % (Rest Runs to TP2)", minval = 25, maxval = 75, step = 5, group = grpRisk)
-bool   moveBeOnTp1  = input.bool(true,  "Move SL to Breakeven After TP1", group = grpRisk)
-float  slAtrMult    = input.float(2.5,  "Stop Loss ATR Mult", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
+float  tpR          = input.float(0.85, "Reward : Risk Target (0.85)", minval = 0.5, maxval = 3.0, step = 0.05, group = grpRisk)
+float  slAtrMult    = input.float(2.7,  "Stop Loss ATR Mult", minval = 1.0, maxval = 4.0, step = 0.1, group = grpRisk)
 float  minSlPctIn   = input.float(0.0,  "Manual Min SL % (0 = Auto)", minval = 0.0, maxval = 2.0, step = 0.05, group = grpRisk)
 float  maxSlPctIn   = input.float(0.0,  "Manual Max SL % (0 = Auto)", minval = 0.0, maxval = 8.0, step = 0.25, group = grpRisk)
 float  estFeePct    = input.float(0.04, "Est Round-Trip Maker Fee %", minval = 0.0, maxval = 0.30, step = 0.01, group = grpRisk)
@@ -59,6 +54,9 @@ int    maxHoldBars  = input.int(24,     "Max Hold Bars", minval = 6, maxval = 12
 
 string grpVis = "4. Clean Chart Visuals (Orange Entry + BUY/SELL)"
 color  orangeCol    = input.color(#FF9800, "Entry Line & BUY/SELL Color", group = grpVis)
+color  tpHitCol     = input.color(#00E676, "TP Hit Line & Label Color", group = grpVis)
+bool   showTpHit    = input.bool(true,  "Show TP Hit Dashed Lines & Labels", group = grpVis)
+bool   showSlHit    = input.bool(true,  "Show SL Hit / Fail Dashed Lines & Labels", group = grpVis)
 bool   showBoxes    = input.bool(true,  "Show Red SL / Blue TP Boxes", group = grpVis)
 bool   showEmas     = input.bool(false, "Show EMA 20 / 50 & BB", group = grpVis)
 bool   showDash     = input.bool(true,  "Show Performance Dashboard", group = grpVis)
@@ -168,81 +166,53 @@ var float savedSlDist = na
 var float activeEntry = na
 var float activeSl    = na
 var float activeTp    = na
-var float activeTp2   = na
-var float initPosQty  = na
-var bool  activeSplit = false
-var bool  tp1Hit      = false
 
 var line entryLine = na
 var box  slBox     = na
 var box  tpBox     = na
 
-bool  isStrongSig = useTp2Strong and adxVal >= strongAdxMin and bodyRatio >= strongBody
-float feeDist     = close * (estFeePct / 100.0)
-float riskCash    = strategy.equity * (riskPct / 100.0)
-float riskQty     = (strategy.equity > 0 and slValid and (slDist + feeDist) > 0) ? riskCash / ((slDist + feeDist) * syminfo.pointvalue) : 0.0
-float capQty      = (strategy.equity > 0 and close > 0) ? (strategy.equity * maxLev * 0.95) / (close * syminfo.pointvalue) : 0.0
-float qtyCoins    = math.min(riskQty, capQty)
+float feeDist  = close * (estFeePct / 100.0)
+float riskCash = strategy.equity * (riskPct / 100.0)
+float riskQty  = (strategy.equity > 0 and slValid and (slDist + feeDist) > 0) ? riskCash / ((slDist + feeDist) * syminfo.pointvalue) : 0.0
+float capQty   = (strategy.equity > 0 and close > 0) ? (strategy.equity * maxLev * 0.95) / (close * syminfo.pointvalue) : 0.0
+float qtyCoins = math.min(riskQty, capQty)
 
 if validBuy and qtyCoins > 0
     savedSlDist := slDist
     activeEntry := close
     activeSl    := close - slDist
     activeTp    := close + slDist * tpR
-    activeTp2   := close + slDist * (tpR * 2.0)
-    activeSplit := isStrongSig
-    tp1Hit      := false
-    initPosQty  := qtyCoins
     strategy.entry("BUY", strategy.long, qty = qtyCoins)
-    if activeSplit
-        strategy.exit("B-TP1", from_entry = "BUY", qty_percent = tp1ClosePct, stop = activeSl, limit = activeTp)
-        strategy.exit("B-TP2", from_entry = "BUY", stop = activeSl, limit = activeTp2)
-    else
-        strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
+    strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
 
-    string lblTxt = activeSplit ? "BUY 1:2" : "BUY " + str.tostring(tpR, "0.0") + "R"
-    float  boxTop = activeSplit ? activeTp2 : activeTp
-    label.new(bar_index, low - atrVal * 0.30, text = lblTxt, style = label.style_none, textcolor = orangeCol, size = size.normal)
+    label.new(bar_index, low - atrVal * 0.30, text = "BUY " + str.tostring(tpR, "#.##") + "R", style = label.style_none, textcolor = orangeCol, size = size.normal)
     entryLine := line.new(bar_index, activeEntry, bar_index + 1, activeEntry, color = orangeCol, width = 2)
     if showBoxes
         slBox := box.new(bar_index, activeEntry, bar_index + 1, activeSl, border_color = color.new(#EF5350, 50), bgcolor = color.new(#7F1D1D, 75))
-        tpBox := box.new(bar_index, boxTop, bar_index + 1, activeEntry, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
+        tpBox := box.new(bar_index, activeTp, bar_index + 1, activeEntry, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
 
 if validSell and qtyCoins > 0
     savedSlDist := slDist
     activeEntry := close
     activeSl    := close + slDist
     activeTp    := close - slDist * tpR
-    activeTp2   := close - slDist * (tpR * 2.0)
-    activeSplit := isStrongSig
-    tp1Hit      := false
-    initPosQty  := qtyCoins
     strategy.entry("SELL", strategy.short, qty = qtyCoins)
-    if activeSplit
-        strategy.exit("S-TP1", from_entry = "SELL", qty_percent = tp1ClosePct, stop = activeSl, limit = activeTp)
-        strategy.exit("S-TP2", from_entry = "SELL", stop = activeSl, limit = activeTp2)
-    else
-        strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
+    strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
 
-    string lblTxt = activeSplit ? "SELL 1:2" : "SELL " + str.tostring(tpR, "0.0") + "R"
-    float  boxBot = activeSplit ? activeTp2 : activeTp
-    label.new(bar_index, high + atrVal * 0.30, text = lblTxt, style = label.style_none, textcolor = orangeCol, size = size.normal)
+    label.new(bar_index, high + atrVal * 0.30, text = "SELL " + str.tostring(tpR, "#.##") + "R", style = label.style_none, textcolor = orangeCol, size = size.normal)
     entryLine := line.new(bar_index, activeEntry, bar_index + 1, activeEntry, color = orangeCol, width = 2)
     if showBoxes
         slBox := box.new(bar_index, activeSl, bar_index + 1, activeEntry, border_color = color.new(#EF5350, 50), bgcolor = color.new(#7F1D1D, 75))
-        tpBox := box.new(bar_index, activeEntry, bar_index + 1, boxBot, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
+        tpBox := box.new(bar_index, activeEntry, bar_index + 1, activeTp, border_color = color.new(#2196F3, 50), bgcolor = color.new(#0D47A1, 75))
 
 if justEntered and not na(savedSlDist)
     activeEntry := strategy.position_avg_price
-    initPosQty  := math.abs(strategy.position_size)
     if strategy.position_size > 0
-        activeSl  := activeEntry - savedSlDist
-        activeTp  := activeEntry + savedSlDist * tpR
-        activeTp2 := activeEntry + savedSlDist * (tpR * 2.0)
+        activeSl := activeEntry - savedSlDist
+        activeTp := activeEntry + savedSlDist * tpR
     else
-        activeSl  := activeEntry + savedSlDist
-        activeTp  := activeEntry - savedSlDist * tpR
-        activeTp2 := activeEntry - savedSlDist * (tpR * 2.0)
+        activeSl := activeEntry + savedSlDist
+        activeTp := activeEntry - savedSlDist * tpR
     if not na(entryLine)
         line.set_y1(entryLine, activeEntry)
         line.set_y2(entryLine, activeEntry)
@@ -250,27 +220,16 @@ if justEntered and not na(savedSlDist)
         if strategy.position_size > 0
             box.set_top(slBox, activeEntry)
             box.set_bottom(slBox, activeSl)
-            box.set_top(tpBox, activeSplit ? activeTp2 : activeTp)
+            box.set_top(tpBox, activeTp)
             box.set_bottom(tpBox, activeEntry)
         else
             box.set_top(slBox, activeSl)
             box.set_bottom(slBox, activeEntry)
             box.set_top(tpBox, activeEntry)
-            box.set_bottom(tpBox, activeSplit ? activeTp2 : activeTp)
-
-if activeSplit and not tp1Hit and strategy.position_size != 0 and not na(initPosQty) and math.abs(strategy.position_size) < initPosQty * 0.90
-    tp1Hit := true
-    if moveBeOnTp1 and not na(activeEntry)
-        float beFee = activeEntry * (estFeePct / 100.0) * 1.2
-        activeSl := strategy.position_size > 0 ? (activeEntry + beFee) : (activeEntry - beFee)
+            box.set_bottom(tpBox, activeTp)
 
 if strategy.position_size > 0 and not na(activeSl) and not na(activeTp)
-    if activeSplit
-        if not tp1Hit
-            strategy.exit("B-TP1", from_entry = "BUY", qty_percent = tp1ClosePct, stop = activeSl, limit = activeTp)
-        strategy.exit("B-TP2", from_entry = "BUY", stop = activeSl, limit = activeTp2)
-    else
-        strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
+    strategy.exit("B-Exit", from_entry = "BUY", stop = activeSl, limit = activeTp)
     if not na(entryLine)
         line.set_x2(entryLine, bar_index + 1)
     if not na(slBox)
@@ -279,12 +238,7 @@ if strategy.position_size > 0 and not na(activeSl) and not na(activeTp)
         box.set_right(tpBox, bar_index + 1)
 
 if strategy.position_size < 0 and not na(activeSl) and not na(activeTp)
-    if activeSplit
-        if not tp1Hit
-            strategy.exit("S-TP1", from_entry = "SELL", qty_percent = tp1ClosePct, stop = activeSl, limit = activeTp)
-        strategy.exit("S-TP2", from_entry = "SELL", stop = activeSl, limit = activeTp2)
-    else
-        strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
+    strategy.exit("S-Exit", from_entry = "SELL", stop = activeSl, limit = activeTp)
     if not na(entryLine)
         line.set_x2(entryLine, bar_index + 1)
     if not na(slBox)
@@ -297,14 +251,26 @@ if useTimeStop and strategy.position_size != 0 and barsInTrade >= maxHoldBars
     strategy.close_all(comment = "Time Stop")
 
 if justExited
+    if closedUp and strategy.closedtrades > 0
+        int    lastIdx   = strategy.closedtrades - 1
+        int    eBarIdx   = strategy.closedtrades.entry_bar_index(lastIdx)
+        int    xBarIdx   = strategy.closedtrades.exit_bar_index(lastIdx)
+        float  ePx       = strategy.closedtrades.entry_price(lastIdx)
+        float  xPx       = strategy.closedtrades.exit_price(lastIdx)
+        float  pnl       = strategy.closedtrades.profit(lastIdx)
+        string xComment  = strategy.closedtrades.exit_comment(lastIdx)
+        bool   isWin     = pnl > 0
+        if isWin and showTpHit
+            line.new(eBarIdx, ePx, xBarIdx, xPx, color = tpHitCol, style = line.style_dashed, width = 1)
+            label.new(xBarIdx, xPx, text = "TP Hit", style = label.style_none, textcolor = tpHitCol, size = size.small)
+        else if not isWin and showSlHit
+            string lossTxt = xComment == "Time Stop" ? "TP Not Hit (Fail)" : "SL Hit (Fail)"
+            line.new(eBarIdx, ePx, xBarIdx, xPx, color = #EF5350, style = line.style_dashed, width = 1)
+            label.new(xBarIdx, xPx, text = lossTxt, style = label.style_none, textcolor = #EF5350, size = size.small)
     activeEntry := na
     activeSl    := na
     activeTp    := na
-    activeTp2   := na
-    initPosQty  := na
     savedSlDist := na
-    activeSplit := false
-    tp1Hit      := false
 
 // =============================================================================
 // 6. OPTIONAL OVERLAYS & COMPACT DASHBOARD
@@ -327,7 +293,7 @@ if showDash and barstate.islast
     table.cell(dash, 0, 0, "Status",        text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(dash, 1, 0, gateTxt,         text_color = gateCol,      text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 1, "TF / R:R",      text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(dash, 1, 1, (isM15OrL ? "15m-" : "30m+") + " | 1:" + str.tostring(tpR, "0.0"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(dash, 1, 1, (isM15OrL ? "15m-" : "30m+") + " | 1:" + str.tostring(tpR, "#.##"), text_color = orangeCol, text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 2, "Trend / ADX",   text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(dash, 1, 2, biasTxt + " (ADX " + str.tostring(adxVal, "0") + ")", text_color = biasCol, text_size = size.small, text_halign = text.align_right)
     table.cell(dash, 0, 3, "SL% / MaxLev",  text_color = color.silver, text_size = size.small, text_halign = text.align_left)
